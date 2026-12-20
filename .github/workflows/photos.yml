@@ -38,12 +38,14 @@ jobs:
         id: queue
         env:
           ASSET_LIBRARY_KEY: ${{ secrets.ASSET_LIBRARY_KEY }}
-        run: node scripts/repo-workflow.mjs
+        run: node scripts/repo-workflow.ts
       - name: Install Sharp
         if: steps.queue.outputs.work == 'true'
         env:
           SHARP_IGNORE_GLOBAL_LIBVIPS: '1'
-        run: npm ci --no-fund --no-audit
+        run: |
+          npm ci --no-fund --no-audit
+          npm run typecheck
       - name: Install HEIC support for new uploads
         if: steps.queue.outputs.convert == 'true'
         run: |
@@ -63,7 +65,7 @@ jobs:
           SKIP_UNCHANGED: 'true'
           PUBLICATION_RECEIPT: ${{ runner.temp }}/publication.json
         run: |
-          node scripts/publish.mjs
+          node scripts/publish.ts
           if test -f site/index.html; then
             echo 'deploy=true' >> "$GITHUB_OUTPUT"
             echo "receipt=$(cat "$PUBLICATION_RECEIPT")" >> "$GITHUB_OUTPUT"
@@ -95,4 +97,4 @@ jobs:
           RECEIPT: ${{ needs.build.outputs.receipt }}
         run: |
           printf '%s' "$RECEIPT" > "$PUBLICATION_RECEIPT"
-          node scripts/repo-workflow.mjs confirm
+          node scripts/repo-workflow.ts confirm

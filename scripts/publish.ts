@@ -1,23 +1,31 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { makePhoto } from '../image.mjs'
-import { githubWorkflowToken } from './github-workflow.mjs'
+import { AppError, makePhoto, type ImageVariant } from '../image.ts'
+import { githubWorkflowToken } from './github-workflow.ts'
+
+interface BuildPhoto { id: string, name: string }
+interface BuildGallery { site: string, feed: string, title: string, photos: { photo: string, alt: string }[] }
+interface ExportPlan { galleries: BuildGallery[], photos: { id: string, variants: ImageVariant[] }[], receipt: string, unchanged?: false }
+type BuildPlan = ExportPlan | { unchanged: true }
+interface FeedPhoto { alt: string, variants: { url: string, width: number, height: number }[] }
+interface FeedProject { title: string, photos: FeedPhoto[] }
+interface RequestOptions { method?: string, body?: string | Buffer, type?: string }
 
 const output = resolve(process.env.PAGES_OUTPUT ?? 'site')
-const pages = new URL(process.env.PAGES_BASE_URL)
+const pages = new URL(process.env.PAGES_BASE_URL ?? '')
 if (!pages.pathname.endsWith('/')) pages.pathname += '/'
 if (pages.protocol !== 'https:' || pages.username || pages.password || pages.search || pages.hash) {
   throw new Error('Gebruik een HTTPS-basis-URL voor Pages.')
 }
 
-const worker = new URL(process.env.ASSET_WORKER_URL)
+const worker = new URL(process.env.ASSET_WORKER_URL ?? '')
 if (worker.protocol !== 'https:' || !/^\/l\/[1-9]\d{0,19}$/.test(worker.pathname)) {
   throw new Error('Gebruik de HTTPS-URL van de gekoppelde bibliotheek.')
 }
 const syncBase = new URL(worker.href + '/sync/')
 
-async function request(path, { method = 'GET', body, type } = {}) {
+async function request(path: string, { method = 'GET', body, type }: RequestOptions = {}) {
   const authorization = await githubWorkflowToken(worker.href)
   const response = await fetch(new URL(path, syncBase), {
     method,
@@ -30,19 +38,19 @@ async function request(path, { method = 'GET', body, type } = {}) {
   return response
 }
 
-function json(path, method, value) {
+function json(path: string, method: string, value: unknown) {
   return request(path, { method, body: JSON.stringify(value), type: 'application/json' })
 }
 
-async function syncWorker(directory) {
-  const { queue } = await (await request('state')).json()
+async function syncWorker(directory: string): Promise<BuildPlan> {
+  const { queue } = await (await request('state')).json() as { queue: BuildPhoto[] }
   for (const photo of queue) {
     const bytes = Buffer.from(await (await request('original/' + photo.id)).arrayBuffer())
     let converted
     try {
       converted = await makePhoto(directory, bytes, photo.name)
     } catch (error) {
-      if (![413, 422].includes(error.status)) throw error
+      if (!(error instanceof AppError) || ![413, 422].includes(error.status)) throw error
       await json('photos/' + photo.id, 'POST', { error: error.message })
       continue
     }
@@ -55,11 +63,11 @@ async function syncWorker(directory) {
     await json('photos/' + photo.id, 'POST', { width, height, variants })
     await rm(join(directory, 'photos', converted.id), { recursive: true })
   }
-  return (await request(process.env.SKIP_UNCHANGED === 'true' ? 'export?unchanged' : 'export')).json()
+  return await (await request(process.env.SKIP_UNCHANGED === 'true' ? 'export?unchanged' : 'export')).json() as BuildPlan
 }
 
-async function exportPages(directory, plan) {
-  const feeds = new Map()
+async function exportPages(plan: ExportPlan) {
+  const feeds = new Map<string, FeedProject[]>()
   const photos = new Map(plan.photos.map((photo) => [photo.id, photo]))
   const written = new Set()
   for (const { site, feed, title, photos: placements } of plan.galleries) {
@@ -67,7 +75,7 @@ async function exportPages(directory, plan) {
     const projects = feeds.get(key) ?? []
     feeds.set(key, projects)
     if (!placements.length) continue
-    const project = { title, photos: [] }
+    const project: FeedProject = { title, photos: [] }
     for (const { photo, alt } of placements) {
       const file = photos.get(photo)
       if (!file?.variants?.length) throw new Error('Gepubliceerde foto mist WebP-versies: ' + photo)
@@ -110,7 +118,7 @@ try {
   await mkdir(join(directory, 'photos'))
   const plan = await syncWorker(directory)
   if (plan.unchanged) console.log('Geen nieuwe publicatie aangevraagd.')
-  else await exportPages(directory, plan)
+  else await exportPages(plan)
 } finally {
   await rm(directory, { recursive: true, force: true })
 }
