@@ -1,0 +1,75 @@
+name: Publish asset library
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '11,26,41,56 * * * *'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: asset-library-pages
+  cancel-in-progress: false
+
+env:
+  ASSET_WORKER_URL: ${{ vars.ASSET_APP_URL }}/l/${{ github.repository_id }}
+  PUBLICATION_RECEIPT: ${{ runner.temp }}/publication.json
+
+jobs:
+  publish:
+    if: github.ref_name == github.event.repository.default_branch && vars.ASSET_APP_URL != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Connect the repository and check for uploads
+        id: queue
+        env:
+          ASSET_LIBRARY_KEY: ${{ secrets.ASSET_LIBRARY_KEY }}
+        run: node scripts/repo-workflow.mjs
+      - name: Install Sharp and HEIC support
+        if: steps.queue.outputs.work == 'true'
+        env:
+          SHARP_IGNORE_GLOBAL_LIBVIPS: '1'
+        run: |
+          npm ci --no-fund --no-audit
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libheif-examples
+          if apt-cache show libheif-plugin-libde265 >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends libheif-plugin-libde265
+          fi
+      - uses: actions/configure-pages@v5
+        if: steps.queue.outputs.work == 'true'
+        id: pages
+      - name: Convert uploads and prepare selected photos
+        id: export
+        if: steps.queue.outputs.work == 'true'
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+          SKIP_UNCHANGED: 'true'
+        run: |
+          node scripts/publish.mjs
+          if test -f site/index.html; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.export.outputs.deploy == 'true'
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        if: steps.export.outputs.deploy == 'true'
+        id: deployment
+      - name: Confirm the deployment to the library
+        if: steps.export.outputs.deploy == 'true'
+        run: node scripts/repo-workflow.mjs confirm
