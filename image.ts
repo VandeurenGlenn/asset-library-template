@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { defaultMediaSettings, type MediaSettings } from './src/media.ts'
 import sharp, { type SharpOptions } from 'sharp'
 
 export interface ImageVariant {
@@ -34,7 +35,7 @@ export class AppError extends Error {
   }
 }
 
-export async function makePhoto(dataDir: string, bytes: Buffer, name: string): Promise<ConvertedPhoto> {
+export async function makePhoto(dataDir: string, bytes: Buffer, name: string, settings: MediaSettings = defaultMediaSettings): Promise<ConvertedPhoto> {
   if (!bytes.length || bytes.length > maxUploadBytes) {
     throw new AppError(413, 'Voeg een foto van maximaal 25 MB toe.')
   }
@@ -74,12 +75,12 @@ export async function makePhoto(dataDir: string, bytes: Buffer, name: string): P
     const orientedWidth = metadata.autoOrient?.width ?? metadata.width
     const orientedHeight = metadata.autoOrient?.height ?? metadata.height
     if (!orientedWidth || !orientedHeight) throw new AppError(422, 'Deze foto mist beeldafmetingen.')
-    const widths = [...new Set([320, 600, 960, 1200].map((size) => Math.min(size, orientedWidth)))]
+    const widths = [...new Set([settings.thumbnailWidth, settings.mobileWidth, settings.desktopWidth].map((size) => Math.min(size, orientedWidth)))]
     const variants: ImageVariant[] = []
     try {
       for (const size of widths) {
         const output = await source.clone().autoOrient().resize({ width: size, withoutEnlargement: true })
-          .webp({ quality: 82 })
+          .webp({ quality: settings.webpQuality })
           .toFile(join(temporary, size + '.webp'))
         variants.push({ width: output.width, height: output.height, bytes: output.size })
       }

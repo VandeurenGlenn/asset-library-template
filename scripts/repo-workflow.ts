@@ -26,10 +26,10 @@ if (process.argv[2] === 'confirm') {
   if (!receipt) throw new Error('PUBLICATION_RECEIPT ontbreekt.')
   await check(await sync('published', await readFile(receipt, 'utf8')))
 } else {
-  let response = await sync('state')
+  let response = await sync('state?media=2')
   if (response.status === 404 && process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
     await check(await sync('setup', JSON.stringify({ password: process.env.ASSET_LIBRARY_KEY })))
-    response = await sync('state')
+    response = await sync('state?media=2')
   }
   const { needsWork, queue } = await (await check(response)).json() as { needsWork: boolean, queue: unknown[] }
   const output = process.env.GITHUB_OUTPUT

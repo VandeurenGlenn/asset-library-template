@@ -2,11 +2,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { AppError, makePhoto, type ImageVariant } from '../image.ts'
+import { svgFilename, type MediaSettings } from '../src/media.ts'
 import { githubWorkflowToken } from './github-workflow.ts'
 
-interface BuildPhoto { id: string, name: string }
+interface BuildPhoto { id: string, name: string, settings?: MediaSettings }
 interface BuildGallery { site: string, feed: string, title: string, photos: { photo: string, alt: string }[] }
-interface ExportPlan { galleries: BuildGallery[], photos: { id: string, variants: ImageVariant[] }[], receipt: string, unchanged?: false }
+interface ExportPlan { galleries: BuildGallery[], photos: { id: string, variants: ImageVariant[], format?: 'svg' }[], receipt: string, unchanged?: false }
 type BuildPlan = ExportPlan | { unchanged: true }
 interface FeedPhoto { alt: string, variants: { url: string, width: number, height: number }[] }
 interface FeedProject { title: string, photos: FeedPhoto[] }
@@ -43,15 +44,20 @@ function json(path: string, method: string, value: unknown) {
 }
 
 async function syncWorker(directory: string): Promise<BuildPlan> {
-  const { queue } = await (await request('state')).json() as { queue: BuildPhoto[] }
+  const { queue } = await (await request('state?media=2')).json() as { queue: BuildPhoto[] }
   for (const photo of queue) {
     const bytes = Buffer.from(await (await request('original/' + photo.id)).arrayBuffer())
     let converted
     try {
-      converted = await makePhoto(directory, bytes, photo.name)
+      converted = await makePhoto(directory, bytes, photo.name, photo.settings)
     } catch (error) {
       if (!(error instanceof AppError) || ![413, 422].includes(error.status)) throw error
       await json('photos/' + photo.id, 'POST', { error: error.message })
+      continue
+    }
+    if (converted.variants.some(({ bytes }) => bytes > 8 * 1024 * 1024)) {
+      await json('photos/' + photo.id, 'POST', { error: 'Een WebP-formaat is groter dan 8 MB. Kies een lagere kwaliteit of kleinere breedte en upload opnieuw.' })
+      await rm(join(directory, 'photos', converted.id), { recursive: true })
       continue
     }
     for (const { width } of converted.variants) {
@@ -78,14 +84,14 @@ async function exportPages(plan: ExportPlan) {
     const project: FeedProject = { title, photos: [] }
     for (const { photo, alt } of placements) {
       const file = photos.get(photo)
-      if (!file?.variants?.length) throw new Error('Gepubliceerde foto mist WebP-versies: ' + photo)
+      if (!file?.variants?.length) throw new Error('Gepubliceerd bestand mist varianten: ' + photo)
       const relative = 'media/' + photo
       if (!written.has(photo)) {
         await mkdir(join(output, relative), { recursive: true })
         for (const { width } of file.variants) {
-          const name = width + '.webp'
+          const name = file.format === 'svg' ? svgFilename : width + '.webp'
           const target = join(output, relative, name)
-          const response = await request('variant/' + photo + '/' + width)
+          const response = await request(file.format === 'svg' ? 'svg/' + photo : 'variant/' + photo + '/' + width)
           await writeFile(target, Buffer.from(await response.arrayBuffer()))
         }
         written.add(photo)
@@ -93,7 +99,7 @@ async function exportPages(plan: ExportPlan) {
       project.photos.push({
         alt,
         variants: file.variants.map(({ width, height }) => ({
-          width, height, url: new URL(relative + '/' + width + '.webp', pages).href
+          width, height, url: new URL(relative + '/' + (file.format === 'svg' ? svgFilename : width + '.webp'), pages).href
         }))
       })
     }
