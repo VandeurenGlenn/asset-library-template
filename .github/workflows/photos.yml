@@ -39,12 +39,14 @@ jobs:
         env:
           ASSET_LIBRARY_KEY: ${{ secrets.ASSET_LIBRARY_KEY }}
         run: node scripts/repo-workflow.mjs
-      - name: Install Sharp and HEIC support
+      - name: Install Sharp
         if: steps.queue.outputs.work == 'true'
         env:
           SHARP_IGNORE_GLOBAL_LIBVIPS: '1'
+        run: npm ci --no-fund --no-audit
+      - name: Install HEIC support for new uploads
+        if: steps.queue.outputs.convert == 'true'
         run: |
-          npm ci --no-fund --no-audit
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libheif-examples
           if apt-cache show libheif-plugin-libde265 >/dev/null 2>&1; then

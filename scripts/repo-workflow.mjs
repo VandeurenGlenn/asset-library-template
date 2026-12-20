@@ -29,8 +29,9 @@ if (process.argv[2] === 'confirm') {
     await check(await sync('setup', JSON.stringify({ password: process.env.ASSET_LIBRARY_KEY })))
     response = await sync('state')
   }
-  const { needsWork } = await (await check(response)).json()
+  const { needsWork, queue } = await (await check(response)).json()
   await appendFile(process.env.GITHUB_OUTPUT, 'work=' + Boolean(needsWork) + '\n')
+  await appendFile(process.env.GITHUB_OUTPUT, 'convert=' + Boolean(queue?.length) + '\n')
   if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
     await appendFile(process.env.GITHUB_STEP_SUMMARY, '[Open je bibliotheek](' + audience + '/)\n')
   }
