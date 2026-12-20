@@ -15,16 +15,17 @@ concurrency:
 
 env:
   ASSET_WORKER_URL: ${{ vars.ASSET_APP_URL }}/l/${{ github.repository_id }}
-  PUBLICATION_RECEIPT: ${{ runner.temp }}/publication.json
 
 jobs:
-  publish:
+  build:
     if: github.ref_name == github.event.repository.default_branch && vars.ASSET_APP_URL != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: write
       id-token: write
+    outputs:
+      deploy: ${{ steps.export.outputs.deploy }}
+      receipt: ${{ steps.export.outputs.receipt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,18 +59,38 @@ jobs:
         env:
           PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
           SKIP_UNCHANGED: 'true'
+          PUBLICATION_RECEIPT: ${{ runner.temp }}/publication.json
         run: |
           node scripts/publish.mjs
           if test -f site/index.html; then
             echo 'deploy=true' >> "$GITHUB_OUTPUT"
+            echo "receipt=$(cat "$PUBLICATION_RECEIPT")" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-pages-artifact@v3
         if: steps.export.outputs.deploy == 'true'
         with:
           path: site
+  deploy:
+    needs: build
+    if: needs.build.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/deploy-pages@v4
-        if: steps.export.outputs.deploy == 'true'
         id: deployment
       - name: Confirm the deployment to the library
-        if: steps.export.outputs.deploy == 'true'
-        run: node scripts/repo-workflow.mjs confirm
+        env:
+          PUBLICATION_RECEIPT: ${{ runner.temp }}/publication.json
+          RECEIPT: ${{ needs.build.outputs.receipt }}
+        run: |
+          printf '%s' "$RECEIPT" > "$PUBLICATION_RECEIPT"
+          node scripts/repo-workflow.mjs confirm
